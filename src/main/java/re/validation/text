@@ -1,0 +1,295 @@
+1. Phân tích bài toán
+1.1 Bối cảnh nghiệp vụ
+
+Chức năng: Rút tiền từ ví điện tử về ngân hàng liên kết.
+
+Trường cần kiểm tra là:
+
+withdrawAmount
+
+Đây là số tiền khách hàng muốn rút.
+
+Hệ thống yêu cầu giá trị này phải hợp lệ theo quy tắc nghiệp vụ ngành FinTech,
+không được kiểm tra thủ công bằng if-else trong Controller, vì như vậy:
+
+Controller bị ôm logic nghiệp vụ
+khó tái sử dụng
+khó bảo trì
+vi phạm clean architecture / clean code
+2. Xác định Input / Output
+2.1 Input
+
+Dữ liệu đầu vào là giá trị:
+
+withdrawAmount
+
+Kiểu dữ liệu phù hợp nên là:
+
+Long
+hoặc
+Integer
+
+Trong bối cảnh tiền VNĐ, dùng Long an toàn hơn.
+
+Ví dụ input có thể là:
+
+50000
+60000
+150000
+55000
+null
+-50000
+2.2 Output
+
+Kết quả đầu ra của bước validation là:
+
+Trường hợp hợp lệ
+Validator trả về true
+request được tiếp tục xử lý
+Trường hợp không hợp lệ:
+Validator trả về false
+phát sinh lỗi validation
+framework sẽ bind lỗi vào BindingResult hoặc trả response lỗi cho API
+
+Ví dụ message lỗi có thể là:
+
+Số tiền rút không được để trống
+Số tiền rút phải lớn hơn hoặc bằng 50.000 VNĐ
+Số tiền rút phải là bội số của 10.000 VNĐ
+3. Quy tắc nghiệp vụ cần kiểm tra
+
+withdrawAmount phải thỏa mãn đồng thời:
+
+Điều kiện 1
+
+Không được là null
+
+Điều kiện 2
+
+Phải lớn hơn hoặc bằng 50.000
+
+withdrawAmount >= 50000
+Điều kiện 3
+
+Phải là bội số của 10.000
+
+withdrawAmount % 10000 == 0
+Điều kiện 4
+
+Không được là số âm
+
+Thực ra điều kiện này đã bị chặn gián tiếp nếu kiểm tra >= 50000, nhưng về mặt phân tích nghiệp vụ vẫn nên nêu rõ để xử lý bẫy dữ liệu.
+
+4. Tại sao không nên viết if-else trong Controller
+
+Ví dụ cách không nên làm:
+
+if (withdrawAmount == null || withdrawAmount < 50000 || withdrawAmount % 10000 != 0) {
+    // báo lỗi
+}
+
+Cách này có các vấn đề:
+
+Controller chứa logic validation nghiệp vụ
+lặp lại nếu nhiều API cùng dùng
+khó test riêng từng rule
+code phình to khi nghiệp vụ tăng thêm
+không tận dụng được cơ chế Bean Validation
+
+Vì vậy cần tách thành Custom Annotation + Validator.
+
+5. Đề xuất giải pháp
+5.1 Hướng thiết kế
+
+Tạo một custom annotation ví dụ:
+
+@ValidWithdrawAmount
+
+hoặc theo đúng gợi ý đề bài:
+
+@MultipleOfTenThousand
+
+Tuy nhiên vì bài toán không chỉ kiểm tra “bội số 10.000” mà còn phải kiểm tra:
+
+không null
+tối thiểu 50.000
+
+nên tên annotation tốt hơn là:
+
+@ValidWithdrawAmount
+
+Tên này phản ánh đúng nghiệp vụ hơn.
+
+5.2 Cấu trúc đề xuất
+Annotation
+
+Dùng để gắn lên field withdrawAmount
+
+Ví dụ:
+
+@ValidWithdrawAmount
+private Long withdrawAmount;
+Validator class
+
+Tạo class:
+
+ValidWithdrawAmountValidator
+
+Class này implement:
+
+ConstraintValidator<ValidWithdrawAmount, Long>
+
+Validator sẽ chứa toàn bộ logic kiểm tra:
+
+null
+âm
+nhỏ hơn 50.000
+không chia hết cho 10.000
+6. Thiết kế luồng xử lý
+6.1 Luồng tổng quát
+Client gửi request rút tiền
+Dữ liệu bind vào DTO
+Bean Validation kích hoạt
+Custom Validator kiểm tra withdrawAmount
+Nếu hợp lệ → xử lý nghiệp vụ rút tiền
+Nếu không hợp lệ → trả lỗi validation, không vào service xử lý giao dịch
+7. Thiết kế lớp đề xuất
+7.1 DTO
+
+Ví dụ:
+
+public class WithdrawRequestDTO {
+    @ValidWithdrawAmount
+    private Long withdrawAmount;
+}
+7.2 Custom Annotation
+
+Ví dụ:
+
+@Target({ElementType.FIELD})
+@Retention(RetentionPolicy.RUNTIME)
+@Constraint(validatedBy = ValidWithdrawAmountValidator.class)
+public @interface ValidWithdrawAmount {
+    String message() default "Số tiền rút không hợp lệ";
+    Class<?>[] groups() default {};
+    Class<? extends Payload>[] payload() default {};
+}
+7.3 Validator
+
+Ví dụ class xử lý:
+
+public class ValidWithdrawAmountValidator implements ConstraintValidator<ValidWithdrawAmount, Long> {
+    @Override
+    public boolean isValid(Long value, ConstraintValidatorContext context) {
+        ...
+    }
+}
+8. Pseudocode cho Validator
+Cách 1: pseudocode ngắn gọn
+Nhận giá trị withdrawAmount
+
+Nếu withdrawAmount là null
+    trả về false
+
+Nếu withdrawAmount < 50000
+    trả về false
+
+Nếu withdrawAmount % 10000 != 0
+    trả về false
+
+Ngược lại
+    trả về true
+Cách 2: pseudocode chi tiết hơn
+FUNCTION isValid(withdrawAmount):
+
+    IF withdrawAmount IS null THEN
+        RETURN false
+    END IF
+
+    IF withdrawAmount < 0 THEN
+        RETURN false
+    END IF
+
+    IF withdrawAmount < 50000 THEN
+        RETURN false
+    END IF
+
+    IF withdrawAmount MOD 10000 != 0 THEN
+        RETURN false
+    END IF
+
+    RETURN true
+END FUNCTION
+9. Sơ đồ logic kiểm tra
+Bắt đầu
+   |
+   v
+Nhận withdrawAmount
+   |
+   v
+withdrawAmount có null không?
+   |---- Có --> Không hợp lệ
+   |
+   v
+withdrawAmount < 50000 ?
+   |---- Có --> Không hợp lệ
+   |
+   v
+withdrawAmount % 10000 != 0 ?
+   |---- Có --> Không hợp lệ
+   |
+   v
+Hợp lệ
+10. Phân tích các trường hợp dữ liệu
+Hợp lệ
+50000 → hợp lệ
+60000 → hợp lệ
+150000 → hợp lệ
+1000000 → hợp lệ
+Không hợp lệ
+null → không hợp lệ
+-50000 → không hợp lệ
+10000 → không hợp lệ vì nhỏ hơn 50.000
+55000 → không hợp lệ vì không là bội số của 10.000
+49999 → không hợp lệ
+50001 → không hợp lệ
+11. Lợi ích của Custom Annotation
+Tách biệt trách nhiệm
+Controller chỉ nhận request
+Validator lo kiểm tra dữ liệu
+Tái sử dụng tốt
+
+Có thể dùng lại annotation này ở:
+
+form web
+request API
+nhiều DTO khác nhau
+Dễ bảo trì
+
+Sau này nếu nghiệp vụ đổi thành:
+
+tối thiểu 100.000
+bội số 50.000
+
+thì chỉ sửa tại validator.
+
+Dễ test
+
+Có thể viết unit test riêng cho validator thay vì test qua controller.
+
+12. Kết luận đề xuất
+
+Giải pháp phù hợp nhất là:
+
+tạo Custom Annotation để validate withdrawAmount
+không viết if-else validate trực tiếp trong controller
+logic trong validator gồm:
+không null
+tối thiểu 50.000
+là bội số của 10.000
+Kết luận ngắn
+Input: withdrawAmount
+Output: true/false hoặc lỗi validation
+Giải pháp: @ValidWithdrawAmount hoặc @MultipleOfTenThousand kết hợp ConstraintValidator
+Logic chính:
+value != null && value >= 50000 && value % 10000 == 0
